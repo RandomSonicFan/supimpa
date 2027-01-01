@@ -107,6 +107,9 @@ input{display:none}
 #biblio input{width:100%;padding:10px 16px;border:2px solid #222;border-radius:30px;font:15px system-ui,sans-serif;user-select:text;-webkit-user-select:text}
 #biblio div{display:flex;flex-direction:column;gap:4px;max-width:170px}
 #biblio [hidden]{display:none}
+#amostras{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#painel p{margin-top:10px}
+#painel #amostras button{margin:0}
 </style>
 <div id="oferta" style="position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;background:#1b0d0a;color:#fff;font:700 20px system-ui,sans-serif;text-align:center">
 <p>Ei! Quer baixar está versão e substituir a atual?</p>
@@ -625,6 +628,46 @@ $('#baixar').onclick=async()=>{
     aviso.textContent='Veja em Transferências. Depois toque em "Agora não" para jogar.';
   }catch(e){aviso.textContent='Aqui não dá para baixar por este botão. Abra o app pelo link https e tente de novo.'}
 };
+// ---- sugestões de moldura ----
+const CORES=[['Clássica','#ffd21f','#e0231c'],['Sonic','#1e5bd8','#ffd21f'],['SNES','#563ea0','#aa9cda'],['Game Boy','#8bac0f','#306230'],['Neon','#ff2bd6','#17e9e0'],['Preto e ouro','#111111','#d4af37'],['Gelo','#e8f6ff','#3b82c4']];
+const pintar=(a,b)=>{$('#corA').value=a;$('#corB').value=b;aplicaCores();try{localStorage.setItem('moldura',JSON.stringify([a,b]))}catch(e){}};
+try{const c=JSON.parse(localStorage.getItem('moldura'));if(c)pintar(c[0],c[1])}catch(e){}
+$('[data-a=fechar]').insertAdjacentHTML('beforebegin','<button data-a="traduzir">Traduzir a tela (inglês)</button><p>Cores da moldura</p><div id="amostras"></div>');
+for(const [nome,a,b] of CORES){
+  const x=document.createElement('button');x.type='button';x.textContent=nome;
+  x.style.background=`linear-gradient(135deg,${a} 50%,${b} 50%)`;x.style.textShadow='0 0 4px #000,0 0 4px #000';
+  x.onclick=ev=>{ev.stopPropagation();pintar(a,b)};$('#amostras').append(x);
+}
+// ---- tradutor: lê o texto da tela (OCR) e traduz ----
+let leitor=null, traduzindo=false;
+const carregaOCR=()=>leitor||(leitor=new Promise((ok,ruim)=>{
+  const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  s.onload=ok;s.onerror=()=>ruim(Error('sem internet'));document.head.append(s);
+}).then(()=>Tesseract.createWorker('eng')).catch(e=>{leitor=null;throw e}));
+async function prepara(blob){
+  const img=await createImageBitmap(blob), k=Math.max(1,Math.min(4,1200/img.width));
+  const c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;
+  const g=c.getContext('2d');g.imageSmoothingEnabled=false;g.filter='grayscale(1) contrast(1.8)';g.drawImage(img,0,0,c.width,c.height);
+  return c;
+}
+async function traduzir(){
+  if(traduzindo)return; traduzindo=true;
+  const fala=$('#fala'), diz=t=>{fala.textContent=t;fala.scrollIntoView({block:'nearest'})};
+  try{
+    diz('Lendo a tela… (a primeira vez demora)');
+    emu.resume(); const tela=await foto(); emu.pause();
+    if(!tela)throw Error('não consegui capturar a tela');
+    const {data}=await (await carregaOCR()).recognize(await prepara(tela));
+    const texto=data.text.split('\n').map(l=>l.trim()).filter(l=>/[a-z]{2}/i.test(l)).join(' ').slice(0,480);
+    if(!texto)return diz('Não achei texto legível nessa tela.');
+    const r=await (await fetch('https://api.mymemory.translated.net/get?langpair=en|pt-BR&q='+encodeURIComponent(texto))).json();
+    if(r.responseStatus!=200)throw Error('o serviço de tradução recusou (limite diário?)');
+    diz('Li: '+texto+'\n\nTradução: '+r.responseData.translatedText);
+  }catch(err){diz('Não deu para traduzir: '+err.message)}
+  finally{traduzindo=false; if(!$('#painel').classList.contains('aberto'))emu?.resume()}
+}
+const extraAntesT=extra;
+extra=a=>a==='traduzir'?(traduzir(),true):extraAntesT(a);
 const intro=$('#intro');
 const vi=$('#vintro'), som=$('#som');
 let ac, explodiu=false;
